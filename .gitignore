@@ -1,0 +1,4 @@
+.env
+orquestrador.db
+__pycache__/
+venv/
