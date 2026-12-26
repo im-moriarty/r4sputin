@@ -44,8 +44,16 @@ def create_client(data: ClientCreate, _: None = Depends(verify_master_key)):
 
 
 @router.post("/clients/{client_id}/drive-folder")
-def create_client_drive_folder(client_id: int, _: None = Depends(verify_master_key)):
-    """Cria a pasta do cliente no Drive pelo proprio app e guarda o ID dela."""
+def create_client_drive_folder(
+    client_id: int,
+    parent_folder_id: str | None = None,
+    _: None = Depends(verify_master_key),
+):
+    """Cria a pasta de backups do cliente no Drive e guarda o ID dela.
+
+    parent_folder_id: pasta existente (ex.: a pasta do cliente) onde criar a
+    subpasta. Sem ele, a pasta fica na raiz da conta autorizada.
+    """
     from drive_service import create_folder
 
     with get_connection() as conn:
@@ -54,7 +62,9 @@ def create_client_drive_folder(client_id: int, _: None = Depends(verify_master_k
         ).fetchone()
         if not client:
             raise HTTPException(status_code=404, detail="Cliente nao encontrado")
-        folder_id = create_folder(f"R4sputin backups - {client['name']}")
+        folder_id = create_folder(
+            f"R4sputin backups - {client['name']}", parent_id=parent_folder_id
+        )
         conn.execute(
             "UPDATE clients SET drive_folder_id = ? WHERE id = ?",
             (folder_id, client_id),

@@ -16,7 +16,8 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+# Full Drive access: needed to create folders inside a folder the app did not create.
+SCOPES = ["https://www.googleapis.com/auth/drive"]
 TOKEN_FILE = os.getenv("GOOGLE_TOKEN_FILE", "token.json")
 
 
@@ -32,18 +33,13 @@ def _get_drive_service():
     return build("drive", "v3", credentials=creds)
 
 
-def create_folder(name: str) -> str:
-    """
-    Cria uma pasta no Drive e devolve o ID dela.
-
-    Com drive.file, so enxergamos pastas criadas pelo proprio app. Por isso a
-    pasta de cada cliente nasce aqui, e nao por clique manual no Drive.
-    """
+def create_folder(name: str, parent_id: str | None = None) -> str:
+    """Cria uma pasta no Drive (dentro de parent_id, se informado) e devolve o ID dela."""
     service = _get_drive_service()
-    folder = service.files().create(
-        body={"name": name, "mimeType": "application/vnd.google-apps.folder"},
-        fields="id",
-    ).execute()
+    body = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
+    if parent_id:
+        body["parents"] = [parent_id]
+    folder = service.files().create(body=body, fields="id").execute()
     return folder.get("id")
 
 
