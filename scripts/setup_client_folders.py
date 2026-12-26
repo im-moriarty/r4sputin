@@ -266,7 +266,9 @@ def process_row(service, row, apply, skip_share=False, inherit=False):
         meta = service.files().get(
             fileId=folder_id, fields="inheritedPermissionsDisabled"
         ).execute()
-        inherit_ok = "yes" if meta.get("inheritedPermissionsDisabled") else "NO, check by hand"
+        # Limited mode expects inheritedPermissionsDisabled=True; inherit mode expects False.
+        wanted = not inherit
+        inherit_ok = "as expected" if bool(meta.get("inheritedPermissionsDisabled")) == wanted else "NO, check by hand"
     else:
         inherit_ok = "not checked (dry run)"
 
