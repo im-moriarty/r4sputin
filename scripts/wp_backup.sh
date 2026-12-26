@@ -33,9 +33,9 @@ fi
 STAGE_DIR="$(mktemp -d "$HOME/r4sputin-stage.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
-STAMP="$(date +%Y%m%d_%H%M%S)"
-DB_FILE="$STAGE_DIR/${STAMP}_db.sql.gz"
-FILES_FILE="$STAGE_DIR/${STAMP}_uploads.tar.gz"
+# The server adds the date and time to the name, so these names stay plain.
+DB_FILE="$STAGE_DIR/db.sql.gz"
+FILES_FILE="$STAGE_DIR/uploads.tar.gz"
 
 echo "[1/3] Exporting database"
 DUMP_BIN="$(command -v mariadb-dump || command -v mysqldump || true)"
