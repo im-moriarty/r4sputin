@@ -9,6 +9,9 @@
 
 set -euo pipefail
 
+# Say which line failed, so a silent stop is never silent again.
+trap 'echo "Failed at line $LINENO (exit $?)" >&2' ERR
+
 SITE_DIR="$HOME/domains/anacostaliderancaecultura.com.br/public_html"
 KEY_FILE="$HOME/.r4sputin/ana-costa.key"
 UPLOAD_URL="https://r4sputin.duckdns.org/backup/upload"
@@ -28,11 +31,14 @@ STAGE_DIR="$(mktemp -d "$HOME/r4sputin-stage.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
-DB_FILE="$STAGE_DIR/${STAMP}_db.sql.gz"
+DB_PLAIN="$STAGE_DIR/${STAMP}_db.sql"
+DB_FILE="$DB_PLAIN.gz"
 FILES_FILE="$STAGE_DIR/${STAMP}_uploads.tar.gz"
 
 echo "[1/3] Exporting database"
-wp --path="$SITE_DIR" db export - | gzip -c > "$DB_FILE"
+# Write to a file first (not stdout), so WP-CLI errors show up and the exit code is checked.
+wp --path="$SITE_DIR" --skip-plugins --skip-themes db export "$DB_PLAIN"
+gzip -f "$DB_PLAIN"
 
 echo "[2/3] Packing uploads"
 tar -czf "$FILES_FILE" -C "$SITE_DIR/wp-content" uploads
