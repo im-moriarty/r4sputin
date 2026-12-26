@@ -183,7 +183,7 @@ def link_client(name, folder_id):
         return f"client id {cursor.lastrowid} created (key stored, not printed)"
 
 
-def process_row(service, row, apply):
+def process_row(service, row, apply, skip_share=False):
     name = row["client_name"].strip()
     parent_id = (row.get("parent_folder_id") or "").strip()
     emails = [e.strip().lower() for e in (row.get("share_with") or "").split(";") if e.strip()]
@@ -232,12 +232,14 @@ def process_row(service, row, apply):
     already = shared_emails(service, folder_id) if apply else set()
     to_add = [e for e in emails if e not in already]
     failed_shares = []
+    if skip_share:
+        to_add = []  # backups do not need the share; only the owner account writes
     for email in to_add:
         if apply:
             try:
                 share_with(service, folder_id, email)
             except Exception as error:  # one refused email must not block the others
-                failed_shares.append(f"{email} ({str(error)[:140]})")
+                failed_shares.append(f"{email} ({str(error)[:600]})")
 
     if failed_shares:
         # Do not link the database or add shortcuts until every share works.
@@ -325,6 +327,10 @@ def main():
         help="read only: for each client, list folders with a similar name, to pick IDs",
     )
     parser.add_argument(
+        "--skip-share", action="store_true",
+        help="do not share Backups folders; still create them, link the database and add shortcuts",
+    )
+    parser.add_argument(
         "--list-backups", action="store_true",
         help="read only: list existing Backups folders under each parent, with owner and contents",
     )
@@ -358,7 +364,7 @@ def main():
         for row in csv.DictReader(f):
             name = (row.get("client_name") or "(no name)").strip()
             try:
-                process_row(service, row, args.apply)
+                process_row(service, row, args.apply, skip_share=args.skip_share)
             except Exception as error:  # keep going with the other clients
                 failures += 1
                 print(f"FAIL  {name}: {error}")
