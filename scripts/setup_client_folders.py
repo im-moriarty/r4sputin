@@ -231,9 +231,21 @@ def process_row(service, row, apply):
 
     already = shared_emails(service, folder_id) if apply else set()
     to_add = [e for e in emails if e not in already]
+    failed_shares = []
     for email in to_add:
         if apply:
-            share_with(service, folder_id, email)
+            try:
+                share_with(service, folder_id, email)
+            except Exception as error:  # one refused email must not block the others
+                failed_shares.append(f"{email} ({str(error)[:140]})")
+
+    if failed_shares:
+        # Do not link the database or add shortcuts until every share works.
+        # Re-running the script later picks up where this stopped.
+        print(f"PARTIAL {name}: Backups {folder_status} ({folder_id}), but these shares failed:")
+        for item in failed_shares:
+            print(f"      {item}")
+        raise RuntimeError("some shares were refused; database not linked")
 
     shortcut_notes = [
         ensure_shortcut(service, extra, folder_id, apply) for extra in extras
@@ -279,6 +291,27 @@ def list_candidates(service, name):
     return seen
 
 
+def list_backups(service, csv_file):
+    """Read only: show the Backups folders under each parent in the CSV, with owner and item count."""
+    with open(csv_file, encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            parent_id = (row.get("parent_folder_id") or "").strip()
+            if not parent_id or not ID_PATTERN.match(parent_id):
+                continue
+            name = (row.get("client_name") or "").strip()
+            query = (
+                f"'{parent_id}' in parents and name = '{BACKUP_NAME}' "
+                f"and mimeType = '{FOLDER_MIME}' and trashed = false"
+            )
+            found = service.files().list(q=query, fields="files(id, owners(emailAddress))").execute().get("files", [])
+            for folder in found:
+                inside = service.files().list(
+                    q=f"'{folder['id']}' in parents and trashed = false", fields="files(id)", pageSize=5
+                ).execute().get("files", [])
+                owner = ", ".join(o.get("emailAddress", "?") for o in folder.get("owners", []))
+                print(f"{name}: {folder['id']} owner={owner} items={'some' if inside else 'empty'}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("csv_file")
@@ -287,7 +320,15 @@ def main():
         "--candidates", action="store_true",
         help="read only: for each client, list folders with a similar name, to pick IDs",
     )
+    parser.add_argument(
+        "--list-backups", action="store_true",
+        help="read only: list existing Backups folders under each parent, with owner and contents",
+    )
     args = parser.parse_args()
+
+    if args.list_backups:
+        list_backups(_get_drive_service(), args.csv_file)
+        return
 
     if args.candidates:
         service = _get_drive_service()
