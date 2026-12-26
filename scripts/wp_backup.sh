@@ -7,17 +7,39 @@
 # WP-CLI's own db export needs PHP exec(), which this host disables, so the
 # dump is run by the shell instead. Passwords are read into variables only.
 #
-# Usage: r4sputin-backup.sh
-# Config is read from the variables below; change them per site.
+# Usage:
+#   r4sputin-backup.sh [all|db|files]              # the default site (Ana Costa)
+#   r4sputin-backup.sh DOMAIN [all|db|files]        # any site in this account
+# Each site's API key is read from ~/.r4sputin/sites/DOMAIN.key (the default site
+# uses ~/.r4sputin/ana-costa.key). Keys are never printed.
 
 set -euo pipefail
 
 # Say which line failed, so a silent stop is never silent again.
 trap 'echo "Failed at line $LINENO (exit $?)" >&2' ERR
 
-SITE_DIR="$HOME/domains/anacostaliderancaecultura.com.br/public_html"
-KEY_FILE="$HOME/.r4sputin/ana-costa.key"
+DEFAULT_DOMAIN="anacostaliderancaecultura.com.br"
 UPLOAD_URL="https://r4sputin.duckdns.org/backup/upload"
+
+if [[ $# -eq 0 || "${1:-}" =~ ^(all|db|files)$ ]]; then
+    DOMAIN="$DEFAULT_DOMAIN"
+    MODE="${1:-all}"
+    KEY_FILE="$HOME/.r4sputin/ana-costa.key"
+else
+    DOMAIN="$1"
+    MODE="${2:-all}"
+    KEY_FILE="$HOME/.r4sputin/sites/$DOMAIN.key"
+fi
+SITE_DIR="$HOME/domains/$DOMAIN/public_html"
+
+if [[ ! "$MODE" =~ ^(all|db|files)$ ]]; then
+    echo "Usage: $0 [DOMAIN] [all|db|files]" >&2
+    exit 1
+fi
+if [[ ! -f "$SITE_DIR/wp-config.php" ]]; then
+    echo "No WordPress install at $SITE_DIR" >&2
+    exit 1
+fi
 
 if [[ ! -f "$KEY_FILE" ]]; then
     echo "Missing API key file: $KEY_FILE" >&2
@@ -33,14 +55,8 @@ fi
 STAGE_DIR="$(mktemp -d "$HOME/r4sputin-stage.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
-# Usage: r4sputin-backup.sh [all|db|files]   (default: all)
 # db    = database only (small, can run daily)
 # files = uploads only (large, run less often until retention exists)
-MODE="${1:-all}"
-case "$MODE" in
-    all|db|files) ;;
-    *) echo "Usage: $0 [all|db|files]" >&2; exit 1 ;;
-esac
 
 # The server adds the date and time to the name, so these names stay plain.
 DB_FILE="$STAGE_DIR/db.sql.gz"
