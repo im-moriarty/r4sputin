@@ -122,15 +122,34 @@ def ensure_shortcut(service, extra_id, target_id, apply):
 
 
 def shared_emails(service, file_id):
-    """Emails that already have direct access to the folder, in lower case."""
+    """Emails with direct access to the folder (not only inherited from a parent), in lower case."""
     result = service.permissions().list(
-        fileId=file_id, fields="permissions(emailAddress, role, type)"
+        fileId=file_id,
+        fields="permissions(emailAddress, role, type, permissionDetails(inherited))",
     ).execute()
-    return {
-        p["emailAddress"].lower()
-        for p in result.get("permissions", [])
-        if p.get("emailAddress")
-    }
+    direct = set()
+    for p in result.get("permissions", []):
+        if not p.get("emailAddress"):
+            continue
+        details = p.get("permissionDetails") or []
+        # Skip permissions that only come from the parent folder.
+        if details and all(d.get("inherited") for d in details):
+            continue
+        direct.add(p["emailAddress"].lower())
+    return direct
+
+
+def ensure_limited_access(service, folder_id, apply):
+    """Make sure the folder does not inherit access from its parent."""
+    meta = service.files().get(fileId=folder_id, fields="inheritedPermissionsDisabled").execute()
+    if meta.get("inheritedPermissionsDisabled"):
+        return "limited access already on"
+    if not apply:
+        return "limited access would be turned on"
+    service.files().update(
+        fileId=folder_id, body={"inheritedPermissionsDisabled": True}, fields="id"
+    ).execute()
+    return "limited access turned on"
 
 
 def share_with(service, file_id, email):
@@ -204,7 +223,11 @@ def process_row(service, row, apply):
 
     if folder_id is None:
         print(f"PLAN  {name}: {folder_status} Backups in {parent_id}; share with {len(emails)}")
+        for extra in extras:
+            print(f"      shortcut would be added in {extra}")
         return
+
+    access_note = ensure_limited_access(service, folder_id, apply) if existing else "limited access set at creation"
 
     already = shared_emails(service, folder_id) if apply else set()
     to_add = [e for e in emails if e not in already]
@@ -228,7 +251,7 @@ def process_row(service, row, apply):
 
     print(
         f"OK    {name}: Backups {folder_status} ({folder_id}), "
-        f"shared with {len(to_add)} new, limited access: {inherit_ok}, {db_status}"
+        f"shared with {len(to_add)} new, {access_note}, check: {inherit_ok}, {db_status}"
     )
     for note in shortcut_notes:
         print(f"      {note}")
