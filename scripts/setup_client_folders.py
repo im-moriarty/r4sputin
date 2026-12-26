@@ -200,11 +200,50 @@ def process_row(service, row, apply):
     )
 
 
+STOPWORDS = {
+    "ltda", "epp", "eireli", "contabil", "contábil", "comercio", "comércio",
+    "servicos", "serviços", "solucoes", "soluções", "projetos", "projeto",
+    "engenharia", "tecnologia", "inovacao", "inovação", "consultoria",
+    "automacao", "automação", "producoes", "produções", "sistemas", "instituto",
+    "gerenciamento", "recursos", "produtos", "eletronicos", "eletrônicos",
+}
+
+
+def list_candidates(service, name):
+    """Folders whose name shares a distinctive word with the client name. Read only."""
+    words = [w for w in re.findall(r"[A-Za-zÀ-ÿ]+", business_part(name)) if len(w) >= 5 and norm(w) not in STOPWORDS]
+    seen = {}
+    for word in words:
+        safe = word.replace("\\", "\\\\").replace("'", "\\'")
+        query = f"name contains '{safe}' and mimeType = '{FOLDER_MIME}' and trashed = false"
+        result = service.files().list(q=query, fields="files(id, name)", pageSize=20).execute()
+        for f in result.get("files", []):
+            seen[f["id"]] = f["name"]
+    return seen
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("csv_file")
     parser.add_argument("--apply", action="store_true", help="make the changes (default: dry run)")
+    parser.add_argument(
+        "--candidates", action="store_true",
+        help="read only: for each client, list folders with a similar name, to pick IDs",
+    )
     args = parser.parse_args()
+
+    if args.candidates:
+        service = _get_drive_service()
+        with open(args.csv_file, encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                name = (row.get("client_name") or "").strip()
+                if not name:
+                    continue
+                found = list_candidates(service, name)
+                print(f"{name}")
+                for folder_id, folder_name in list(found.items())[:8]:
+                    print(f"    {folder_id}  {folder_name}")
+        return
 
     mode = "APPLY" if args.apply else "DRY RUN"
     print(f"Mode: {mode}")
