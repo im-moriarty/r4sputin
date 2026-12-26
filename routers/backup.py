@@ -13,6 +13,7 @@ Fluxo completo:
    tentar reenviar depois.
 """
 import os
+import re
 import shutil
 from datetime import datetime
 
@@ -29,7 +30,7 @@ os.makedirs(STAGING_DIR, exist_ok=True)
 
 
 @router.post("/upload")
-async def upload_backup(
+def upload_backup(
     file: UploadFile = File(...),
     client: dict = Depends(get_client_by_api_key),
 ):
@@ -45,7 +46,9 @@ async def upload_backup(
     os.makedirs(client_dir, exist_ok=True)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{timestamp}_{file.filename}"
+    # Keep only the base name and safe characters: the client controls file.filename.
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(file.filename or "backup"))
+    filename = f"{timestamp}_{safe_name}"
     filepath = os.path.join(client_dir, filename)
 
     with open(filepath, "wb") as buffer:

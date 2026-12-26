@@ -32,6 +32,21 @@ def _get_drive_service():
     return build("drive", "v3", credentials=creds)
 
 
+def create_folder(name: str) -> str:
+    """
+    Cria uma pasta no Drive e devolve o ID dela.
+
+    Com drive.file, so enxergamos pastas criadas pelo proprio app. Por isso a
+    pasta de cada cliente nasce aqui, e nao por clique manual no Drive.
+    """
+    service = _get_drive_service()
+    folder = service.files().create(
+        body={"name": name, "mimeType": "application/vnd.google-apps.folder"},
+        fields="id",
+    ).execute()
+    return folder.get("id")
+
+
 def upload_file(local_path: str, filename: str, folder_id: str) -> str:
     """
     Envia um arquivo local pro Drive, dentro da pasta especificada.

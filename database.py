@@ -32,6 +32,7 @@ def init_db():
                 filename TEXT NOT NULL,
                 size_bytes INTEGER,
                 status TEXT DEFAULT 'received',
+                drive_file_id TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (client_id) REFERENCES clients (id)
             )

@@ -16,7 +16,10 @@ from schemas import ClientCreate
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
-MASTER_KEY = os.getenv("MASTER_KEY", "troque-essa-chave-antes-de-rodar")
+MASTER_KEY = os.getenv("MASTER_KEY")
+if not MASTER_KEY:
+    # No silent default: the repo is public, so any default here would be known to everyone.
+    raise RuntimeError("MASTER_KEY is not set. Put it in the .env file before starting the app.")
 
 
 def verify_master_key(x_master_key: str = Header(...)):
@@ -38,6 +41,26 @@ def create_client(data: ClientCreate, _: None = Depends(verify_master_key)):
         client_id = cursor.lastrowid
 
     return {"id": client_id, "name": data.name, "api_key": api_key, "drive_folder_id": data.drive_folder_id}
+
+
+@router.post("/clients/{client_id}/drive-folder")
+def create_client_drive_folder(client_id: int, _: None = Depends(verify_master_key)):
+    """Cria a pasta do cliente no Drive pelo proprio app e guarda o ID dela."""
+    from drive_service import create_folder
+
+    with get_connection() as conn:
+        client = conn.execute(
+            "SELECT name FROM clients WHERE id = ?", (client_id,)
+        ).fetchone()
+        if not client:
+            raise HTTPException(status_code=404, detail="Cliente nao encontrado")
+        folder_id = create_folder(f"R4sputin backups - {client['name']}")
+        conn.execute(
+            "UPDATE clients SET drive_folder_id = ? WHERE id = ?",
+            (folder_id, client_id),
+        )
+        conn.commit()
+    return {"client_id": client_id, "drive_folder_id": folder_id}
 
 
 @router.get("/status")
