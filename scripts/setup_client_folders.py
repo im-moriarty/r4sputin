@@ -14,6 +14,9 @@ CSV file (header required, UTF-8):
 - parent_folder_id: optional. The Drive ID of the client's folder (the part of
   the URL after /folders/). If empty, the script finds a folder named
   "NNN - <business name>" and stops with FAIL when there is no match or more than one.
+- extra_folder_ids: optional. Other folders of the same client (Drive IDs,
+  separated by ';'). Each one gets a shortcut named Backups that points to the
+  main Backups folder. Only list folders that clearly belong to this client.
 - share_with: emails separated by ';' that get writer access to Backups.
 
 Idempotent: reuses an existing Backups folder, skips emails already shared, and
@@ -33,6 +36,7 @@ from database import get_connection, init_db  # noqa: E402
 from drive_service import _get_drive_service  # noqa: E402
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
+SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 BACKUP_NAME = "Backups"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -97,6 +101,26 @@ def create_backups_folder(service, parent_id):
     return folder_id
 
 
+def ensure_shortcut(service, extra_id, target_id, apply):
+    """Put a 'Backups' shortcut in extra_id pointing to target_id. Idempotent."""
+    query = f"'{extra_id}' in parents and name = '{BACKUP_NAME}' and trashed = false"
+    existing = service.files().list(q=query, fields="files(id)").execute().get("files", [])
+    if existing:
+        return "shortcut already there"
+    if not apply or target_id is None:
+        return "shortcut would be added"
+    service.files().create(
+        body={
+            "name": BACKUP_NAME,
+            "mimeType": SHORTCUT_MIME,
+            "parents": [extra_id],
+            "shortcutDetails": {"targetId": target_id},
+        },
+        fields="id",
+    ).execute()
+    return "shortcut added"
+
+
 def shared_emails(service, file_id):
     """Emails that already have direct access to the folder, in lower case."""
     result = service.permissions().list(
@@ -144,6 +168,10 @@ def process_row(service, row, apply):
     name = row["client_name"].strip()
     parent_id = (row.get("parent_folder_id") or "").strip()
     emails = [e.strip().lower() for e in (row.get("share_with") or "").split(";") if e.strip()]
+    extras = [x.strip() for x in (row.get("extra_folder_ids") or "").split(";") if x.strip()]
+    for extra in extras:
+        if not ID_PATTERN.match(extra):
+            raise ValueError(f"extra_folder_ids has a value that is not a Drive ID: {extra}")
 
     if not name:
         raise ValueError("client_name is empty")
@@ -184,6 +212,10 @@ def process_row(service, row, apply):
         if apply:
             share_with(service, folder_id, email)
 
+    shortcut_notes = [
+        ensure_shortcut(service, extra, folder_id, apply) for extra in extras
+    ]
+
     db_status = link_client(name, folder_id) if apply else "database not changed (dry run)"
 
     if apply:
@@ -198,6 +230,8 @@ def process_row(service, row, apply):
         f"OK    {name}: Backups {folder_status} ({folder_id}), "
         f"shared with {len(to_add)} new, limited access: {inherit_ok}, {db_status}"
     )
+    for note in shortcut_notes:
+        print(f"      {note}")
 
 
 STOPWORDS = {
