@@ -33,43 +33,59 @@ fi
 STAGE_DIR="$(mktemp -d "$HOME/r4sputin-stage.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
+# Usage: r4sputin-backup.sh [all|db|files]   (default: all)
+# db    = database only (small, can run daily)
+# files = uploads only (large, run less often until retention exists)
+MODE="${1:-all}"
+case "$MODE" in
+    all|db|files) ;;
+    *) echo "Usage: $0 [all|db|files]" >&2; exit 1 ;;
+esac
+
 # The server adds the date and time to the name, so these names stay plain.
 DB_FILE="$STAGE_DIR/db.sql.gz"
 FILES_FILE="$STAGE_DIR/uploads.tar.gz"
+SENT_FILES=()
 
-echo "[1/3] Exporting database"
-DUMP_BIN="$(command -v mariadb-dump || command -v mysqldump || true)"
-if [[ -z "$DUMP_BIN" ]]; then
-    echo "Neither mariadb-dump nor mysqldump was found" >&2
-    exit 1
+if [[ "$MODE" != "files" ]]; then
+    echo "[db] Exporting database"
+    DUMP_BIN="$(command -v mariadb-dump || command -v mysqldump || true)"
+    if [[ -z "$DUMP_BIN" ]]; then
+        echo "Neither mariadb-dump nor mysqldump was found" >&2
+        exit 1
+    fi
+
+    # Database settings come from wp-config.php, read with sed (no PHP).
+    # Values stay in shell variables and are never printed.
+    WP_CONFIG="$SITE_DIR/wp-config.php"
+    get_define() {
+        sed -n -E "s/^[[:space:]]*define\([[:space:]]*['\"]$1['\"][[:space:]]*,[[:space:]]*['\"](.*)['\"][[:space:]]*\);.*$/\1/p" "$WP_CONFIG" | head -n 1
+    }
+    DB_NAME="$(get_define DB_NAME)"
+    DB_USER="$(get_define DB_USER)"
+    DB_PASSWORD="$(get_define DB_PASSWORD)"
+    DB_HOST="$(get_define DB_HOST)"
+    if [[ -z "$DB_NAME" || -z "$DB_USER" || -z "$DB_HOST" ]]; then
+        echo "Could not read DB settings from $WP_CONFIG" >&2
+        exit 1
+    fi
+
+    # MYSQL_PWD passes the password to this one command only, not on the command line.
+    MYSQL_PWD="$DB_PASSWORD" "$DUMP_BIN" \
+        -h "$DB_HOST" -u "$DB_USER" \
+        --single-transaction --quick --routines \
+        "$DB_NAME" | gzip -c > "$DB_FILE"
+    SENT_FILES+=("$DB_FILE")
 fi
 
-# Database settings come from wp-config.php, read with sed (no PHP).
-# Values stay in shell variables and are never printed.
-WP_CONFIG="$SITE_DIR/wp-config.php"
-get_define() {
-    sed -n -E "s/^[[:space:]]*define\([[:space:]]*['\"]$1['\"][[:space:]]*,[[:space:]]*['\"](.*)['\"][[:space:]]*\);.*$/\1/p" "$WP_CONFIG" | head -n 1
-}
-DB_NAME="$(get_define DB_NAME)"
-DB_USER="$(get_define DB_USER)"
-DB_PASSWORD="$(get_define DB_PASSWORD)"
-DB_HOST="$(get_define DB_HOST)"
-if [[ -z "$DB_NAME" || -z "$DB_USER" || -z "$DB_HOST" ]]; then
-    echo "Could not read DB settings from $WP_CONFIG" >&2
-    exit 1
+if [[ "$MODE" != "db" ]]; then
+    echo "[files] Packing uploads"
+    tar -czf "$FILES_FILE" -C "$SITE_DIR/wp-content" uploads
+    SENT_FILES+=("$FILES_FILE")
 fi
 
-# MYSQL_PWD passes the password to this one command only, not on the command line.
-MYSQL_PWD="$DB_PASSWORD" "$DUMP_BIN" \
-    -h "$DB_HOST" -u "$DB_USER" \
-    --single-transaction --quick --routines \
-    "$DB_NAME" | gzip -c > "$DB_FILE"
-
-echo "[2/3] Packing uploads"
-tar -czf "$FILES_FILE" -C "$SITE_DIR/wp-content" uploads
-
-echo "[3/3] Sending to R4sputin"
-for backup in "$DB_FILE" "$FILES_FILE"; do
+echo "Sending to R4sputin"
+for backup in "${SENT_FILES[@]}"; do
     curl --fail --silent --show-error --max-time 3600 \
         -H "X-API-Key: $(cat "$KEY_FILE")" \
         -F "file=@${backup}" \
