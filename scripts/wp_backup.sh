@@ -2,7 +2,10 @@
 # Sends one WordPress backup (database + uploads) to the R4sputin server.
 #
 # Runs on the hosting account over SSH, outside public_html.
-# Needs: wp (WP-CLI), tar, gzip, curl. The API key lives in a chmod 600 file.
+# Needs: wp (WP-CLI), mariadb-dump or mysqldump, tar, gzip, curl.
+# The API key lives in a chmod 600 file.
+# WP-CLI's own db export needs PHP exec(), which this host disables, so the
+# dump is run by the shell instead. Passwords are read into variables only.
 #
 # Usage: r4sputin-backup.sh
 # Config is read from the variables below; change them per site.
@@ -31,14 +34,27 @@ STAGE_DIR="$(mktemp -d "$HOME/r4sputin-stage.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
-DB_PLAIN="$STAGE_DIR/${STAMP}_db.sql"
-DB_FILE="$DB_PLAIN.gz"
+DB_FILE="$STAGE_DIR/${STAMP}_db.sql.gz"
 FILES_FILE="$STAGE_DIR/${STAMP}_uploads.tar.gz"
 
 echo "[1/3] Exporting database"
-# Write to a file first (not stdout), so WP-CLI errors show up and the exit code is checked.
-wp --path="$SITE_DIR" --skip-plugins --skip-themes db export "$DB_PLAIN"
-gzip -f "$DB_PLAIN"
+DUMP_BIN="$(command -v mariadb-dump || command -v mysqldump || true)"
+if [[ -z "$DUMP_BIN" ]]; then
+    echo "Neither mariadb-dump nor mysqldump was found" >&2
+    exit 1
+fi
+
+# Database settings come from wp-config.php. Values stay in shell variables, never printed.
+DB_NAME="$(wp --path="$SITE_DIR" config get DB_NAME)"
+DB_USER="$(wp --path="$SITE_DIR" config get DB_USER)"
+DB_PASSWORD="$(wp --path="$SITE_DIR" config get DB_PASSWORD)"
+DB_HOST="$(wp --path="$SITE_DIR" config get DB_HOST)"
+
+# MYSQL_PWD passes the password to this one command only, not on the command line.
+MYSQL_PWD="$DB_PASSWORD" "$DUMP_BIN" \
+    -h "$DB_HOST" -u "$DB_USER" \
+    --single-transaction --quick --routines \
+    "$DB_NAME" | gzip -c > "$DB_FILE"
 
 echo "[2/3] Packing uploads"
 tar -czf "$FILES_FILE" -C "$SITE_DIR/wp-content" uploads
