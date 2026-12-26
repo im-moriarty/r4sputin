@@ -31,13 +31,13 @@ def create_client(data: ClientCreate, _: None = Depends(verify_master_key)):
     api_key = secrets.token_urlsafe(32)
     with get_connection() as conn:
         cursor = conn.execute(
-            "INSERT INTO clients (name, api_key) VALUES (?, ?)",
-            (data.name, api_key),
+            "INSERT INTO clients (name, api_key, drive_folder_id) VALUES (?, ?, ?)",
+            (data.name, api_key, data.drive_folder_id),
         )
         conn.commit()
         client_id = cursor.lastrowid
 
-    return {"id": client_id, "name": data.name, "api_key": api_key}
+    return {"id": client_id, "name": data.name, "api_key": api_key, "drive_folder_id": data.drive_folder_id}
 
 
 @router.get("/status")

@@ -8,13 +8,13 @@ Rodar localmente para testar:
 Documentacao automatica (interativa, gerada pelo FastAPI):
     http://localhost:8000/docs
 """
-from fastapi import FastAPI
 from dotenv import load_dotenv
+load_dotenv()
+
+from fastapi import FastAPI
 
 from database import init_db
 from routers import backup, admin
-
-load_dotenv()
 
 app = FastAPI(title="Orquestrador Central - Kernel Technology")
 

@@ -1,22 +1,26 @@
 """
 Endpoint que recebe os backups enviados pelos sites WordPress.
 
-Fluxo desta fase 1 (esqueleto):
+Fluxo completo:
 1. O site manda o arquivo (dump do banco ou zip de arquivos) via POST,
    autenticado com a API key dele no header X-API-Key.
 2. Salvamos localmente numa pasta de staging.
-3. TODO proxima etapa: enviar pro Google Drive via Service Account
-   e so depois apagar a copia local (a VPS e zona de transito, nao
-   armazenamento permanente - isso ja foi decidido na arquitetura).
+3. Enviamos pro Google Drive via Service Account, na pasta do cliente.
+4. Se o upload der certo: atualiza o status no banco e apaga a copia
+   local (a VPS e zona de transito, nao armazenamento permanente).
+5. Se o upload falhar: mantem o arquivo local e marca o status como
+   erro, pra nao perder o backup por falha de rede/API - da pra
+   tentar reenviar depois.
 """
 import os
 import shutil
 from datetime import datetime
 
-from fastapi import APIRouter, UploadFile, File, Depends
+from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
 
 from security import get_client_by_api_key
 from database import get_connection
+from drive_service import upload_file
 
 router = APIRouter(prefix="/backup", tags=["backup"])
 
@@ -30,6 +34,13 @@ async def upload_backup(
     client: dict = Depends(get_client_by_api_key),
 ):
     """Recebe um arquivo de backup de um cliente autenticado."""
+    if not client["drive_folder_id"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Cliente sem pasta do Drive configurada. "
+                   "Cadastre o drive_folder_id antes de enviar backups.",
+        )
+
     client_dir = os.path.join(STAGING_DIR, str(client["id"]))
     os.makedirs(client_dir, exist_ok=True)
 
@@ -43,19 +54,45 @@ async def upload_backup(
     size_bytes = os.path.getsize(filepath)
 
     with get_connection() as conn:
-        conn.execute(
+        cursor = conn.execute(
             "INSERT INTO backups (client_id, filename, size_bytes, status) "
             "VALUES (?, ?, ?, 'received')",
             (client["id"], filename, size_bytes),
         )
         conn.commit()
+        backup_id = cursor.lastrowid
 
-    # TODO: chamar funcao de upload pro Google Drive aqui (Service Account)
-    # TODO: depois de confirmar sucesso no Drive, apagar o arquivo local
+    try:
+        drive_file_id = upload_file(
+            local_path=filepath,
+            filename=filename,
+            folder_id=client["drive_folder_id"],
+        )
+    except Exception as e:
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE backups SET status = 'upload_failed' WHERE id = ?",
+                (backup_id,),
+            )
+            conn.commit()
+        raise HTTPException(
+            status_code=502,
+            detail=f"Backup salvo localmente, mas falhou ao enviar pro Drive: {e}",
+        )
+
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE backups SET status = 'uploaded', drive_file_id = ? WHERE id = ?",
+            (drive_file_id, backup_id),
+        )
+        conn.commit()
+
+    os.remove(filepath)
 
     return {
         "status": "ok",
         "client": client["name"],
         "filename": filename,
         "size_bytes": size_bytes,
+        "drive_file_id": drive_file_id,
     }
