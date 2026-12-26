@@ -309,7 +309,11 @@ def list_backups(service, csv_file):
                     q=f"'{folder['id']}' in parents and trashed = false", fields="files(id)", pageSize=5
                 ).execute().get("files", [])
                 owner = ", ".join(o.get("emailAddress", "?") for o in folder.get("owners", []))
-                print(f"{name}: {folder['id']} owner={owner} items={'some' if inside else 'empty'}")
+                people = sorted(shared_emails(service, folder["id"]))
+                print(
+                    f"{name}: {folder['id']} owner={owner} items={'some' if inside else 'empty'} "
+                    f"direct access={', '.join(people) or 'none'}"
+                )
 
 
 def main():
