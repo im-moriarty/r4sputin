@@ -86,18 +86,19 @@ def find_backups_folders(service, parent_id):
     return result.get("files", [])
 
 
-def create_backups_folder(service, parent_id):
-    """Create Backups inside parent_id and turn off inherited access."""
+def create_backups_folder(service, parent_id, limited=True):
+    """Create Backups inside parent_id. limited=False keeps the parent's access (inherits)."""
     folder = service.files().create(
         body={"name": BACKUP_NAME, "mimeType": FOLDER_MIME, "parents": [parent_id]},
         fields="id",
     ).execute()
     folder_id = folder["id"]
-    service.files().update(
-        fileId=folder_id,
-        body={"inheritedPermissionsDisabled": True},
-        fields="id",
-    ).execute()
+    if limited:
+        service.files().update(
+            fileId=folder_id,
+            body={"inheritedPermissionsDisabled": True},
+            fields="id",
+        ).execute()
     return folder_id
 
 
@@ -139,17 +140,19 @@ def shared_emails(service, file_id):
     return direct
 
 
-def ensure_limited_access(service, folder_id, apply):
-    """Make sure the folder does not inherit access from its parent."""
+def ensure_limited_access(service, folder_id, apply, limited=True):
+    """Set the folder to limited access (limited=True) or to inherit the parent's access."""
+    want = bool(limited)
     meta = service.files().get(fileId=folder_id, fields="inheritedPermissionsDisabled").execute()
-    if meta.get("inheritedPermissionsDisabled"):
-        return "limited access already on"
+    if bool(meta.get("inheritedPermissionsDisabled")) == want:
+        return "access mode already right"
+    label = "limited" if want else "inherited"
     if not apply:
-        return "limited access would be turned on"
+        return f"access would be set to {label}"
     service.files().update(
-        fileId=folder_id, body={"inheritedPermissionsDisabled": True}, fields="id"
+        fileId=folder_id, body={"inheritedPermissionsDisabled": want}, fields="id"
     ).execute()
-    return "limited access turned on"
+    return f"access set to {label}"
 
 
 def share_with(service, file_id, email):
@@ -183,7 +186,7 @@ def link_client(name, folder_id):
         return f"client id {cursor.lastrowid} created (key stored, not printed)"
 
 
-def process_row(service, row, apply, skip_share=False):
+def process_row(service, row, apply, skip_share=False, inherit=False):
     name = row["client_name"].strip()
     parent_id = (row.get("parent_folder_id") or "").strip()
     emails = [e.strip().lower() for e in (row.get("share_with") or "").split(";") if e.strip()]
@@ -219,7 +222,7 @@ def process_row(service, row, apply, skip_share=False):
         folder_status = "would create" if not apply else "created"
 
     if folder_id is None and apply:
-        folder_id = create_backups_folder(service, parent_id)
+        folder_id = create_backups_folder(service, parent_id, limited=not inherit)
 
     if folder_id is None:
         print(f"PLAN  {name}: {folder_status} Backups in {parent_id}; share with {len(emails)}")
@@ -227,7 +230,11 @@ def process_row(service, row, apply, skip_share=False):
             print(f"      shortcut would be added in {extra}")
         return
 
-    access_note = ensure_limited_access(service, folder_id, apply) if existing else "limited access set at creation"
+    access_note = (
+        ensure_limited_access(service, folder_id, apply, limited=not inherit)
+        if existing
+        else ("inherits parent access" if inherit else "limited access set at creation")
+    )
 
     already = shared_emails(service, folder_id) if apply else set()
     to_add = [e for e in emails if e not in already]
@@ -327,6 +334,10 @@ def main():
         help="read only: for each client, list folders with a similar name, to pick IDs",
     )
     parser.add_argument(
+        "--inherit", action="store_true",
+        help="Backups inherit the client folder's access (no limit); pair with --skip-share",
+    )
+    parser.add_argument(
         "--skip-share", action="store_true",
         help="do not share Backups folders; still create them, link the database and add shortcuts",
     )
@@ -364,7 +375,7 @@ def main():
         for row in csv.DictReader(f):
             name = (row.get("client_name") or "(no name)").strip()
             try:
-                process_row(service, row, args.apply, skip_share=args.skip_share)
+                process_row(service, row, args.apply, skip_share=args.skip_share, inherit=args.inherit)
             except Exception as error:  # keep going with the other clients
                 failures += 1
                 print(f"FAIL  {name}: {error}")
