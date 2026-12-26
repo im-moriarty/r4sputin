@@ -44,11 +44,20 @@ if [[ -z "$DUMP_BIN" ]]; then
     exit 1
 fi
 
-# Database settings come from wp-config.php. Values stay in shell variables, never printed.
-DB_NAME="$(wp --path="$SITE_DIR" config get DB_NAME)"
-DB_USER="$(wp --path="$SITE_DIR" config get DB_USER)"
-DB_PASSWORD="$(wp --path="$SITE_DIR" config get DB_PASSWORD)"
-DB_HOST="$(wp --path="$SITE_DIR" config get DB_HOST)"
+# Database settings come from wp-config.php, read with sed (no PHP).
+# Values stay in shell variables and are never printed.
+WP_CONFIG="$SITE_DIR/wp-config.php"
+get_define() {
+    sed -n -E "s/^[[:space:]]*define\([[:space:]]*['\"]$1['\"][[:space:]]*,[[:space:]]*['\"](.*)['\"][[:space:]]*\);.*$/\1/p" "$WP_CONFIG" | head -n 1
+}
+DB_NAME="$(get_define DB_NAME)"
+DB_USER="$(get_define DB_USER)"
+DB_PASSWORD="$(get_define DB_PASSWORD)"
+DB_HOST="$(get_define DB_HOST)"
+if [[ -z "$DB_NAME" || -z "$DB_USER" || -z "$DB_HOST" ]]; then
+    echo "Could not read DB settings from $WP_CONFIG" >&2
+    exit 1
+fi
 
 # MYSQL_PWD passes the password to this one command only, not on the command line.
 MYSQL_PWD="$DB_PASSWORD" "$DUMP_BIN" \
